@@ -1,0 +1,87 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index 3514845..ee24756 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -58,20 +58,15 @@ android {
+     }
+ 
+     defaultConfig {
+-        externalNativeBuild {
+-            cmake {
+-                arguments "-DPHOTON_OPTIMIZE_POST_SPIRV=${optimizePostSpirv ? 'ON' : 'OFF'}"
+-            }
+-        }
+         compileSdk 36
+-        applicationId 'com.particlesdevs.photoncamera.app'
++        applicationId 'com.particlesdevs.photoncamera.zoom'
+         minSdkVersion 26
+         targetSdkVersion 36
+         versionCode versionBuild
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         ndk {
+             //noinspection ChromeOsAbiSupport
+-            abiFilters "arm64-v8a", "armeabi-v7a"
++            abiFilters "arm64-v8a"
+         }
+         versionName '0.98'
+         versionProps['VERSION_NAME'] = versionName
+@@ -80,9 +75,9 @@ android {
+ 
+     gradle.taskGraph.whenReady { taskGraph ->
+         if (taskGraph.hasTask(assembleDebug)) {
+-            autoIncrementBuildNumber()
++            // numero de version fijo
+         } else if (taskGraph.hasTask(assembleRelease) || taskGraph.hasTask(assembleLite)) {
+-            autoIncrementBuildNumber()
++            // numero de version fijo
+         }
+     }
+ 
+@@ -99,7 +94,6 @@ android {
+         lite {
+             initWith release
+             matchingFallbacks = ['release']
+-            externalNativeBuild.cmake.arguments '-DESD4D_FLOWNET=OFF'
+         }
+         debug {
+             minifyEnabled false
+@@ -110,13 +104,6 @@ android {
+         }
+     }
+ 
+-    externalNativeBuild {
+-        cmake {
+-            version "3.22.1"
+-            path "src/main/cpp/CMakeLists.txt"
+-        }
+-    }
+-
+     compileOptions {
+         sourceCompatibility = JavaVersion.VERSION_17
+         targetCompatibility = JavaVersion.VERSION_17
+diff --git a/app/src/main/res/values-ko-rKR/strings.xml b/app/src/main/res/values-ko-rKR/strings.xml
+index 213f12b..d7d6587 100644
+--- a/app/src/main/res/values-ko-rKR/strings.xml
++++ b/app/src/main/res/values-ko-rKR/strings.xml
+@@ -4,7 +4,7 @@
+     <string name="iso" translatable="false">"ISO "</string>
+     <string name="icon_string" translatable="false">Icon</string>
+     <string name="backup_file_name" translatable="false">PCAM_BKP_%1$s</string>
+-    <string name="app_name" translatable="false">PhotonCamera</string>
++    <string name="app_name" translatable="false">PhotonCamera Zoom</string>
+     <string name="gallery_name" translatable="false">PGallery</string>
+     <string name="device_support" translatable="false">PhotonCamera Pro</string>
+     <string name="request_permission">이 앱을 사용하려면 카메라 권한이 필요합니다.</string>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 225a3af..39fd4bf 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -3,7 +3,7 @@
+     <string name="iso" translatable="false">"ISO "</string>
+     <string name="icon_string" translatable="false">Icon</string>
+     <string name="backup_file_name" translatable="false">PCAM_BKP_%1$s</string>
+-    <string name="app_name" translatable="false">PhotonCamera</string>
++    <string name="app_name" translatable="false">PhotonCamera Zoom</string>
+     <string name="gallery_name" translatable="false">PGallery</string>
+     <string name="device_support" translatable="false">PhotonCamera Pro</string>
+     <string name="request_permission">This app needs camera permission.</string>

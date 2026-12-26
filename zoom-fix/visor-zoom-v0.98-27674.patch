@@ -1,0 +1,260 @@
+diff --git a/app/src/main/assets/shaders/preview/blur_oes_fs.glsl b/app/src/main/assets/shaders/preview/blur_oes_fs.glsl
+index 5f98e27..4365bdf 100644
+--- a/app/src/main/assets/shaders/preview/blur_oes_fs.glsl
++++ b/app/src/main/assets/shaders/preview/blur_oes_fs.glsl
+@@ -12,6 +12,7 @@ uniform vec2 uOffsetPx;
+ uniform float uCos;
+ uniform float uSin;
+ uniform bool mirror;
++uniform float uZoom;
+ out vec4 Output;
+ void main() {
+     vec2 scale = uViewSize / uFboSize;
+@@ -26,6 +27,7 @@ void main() {
+         vec2 uv = vec2((1.0 + q.y) * 0.5, (q.x + 1.0) * 0.5);
+         if (mirror)
+             uv.y = 1.0 - uv.y;
++        uv = (uv - 0.5) / max(uZoom, 1.0) + 0.5;
+         float w = exp(-0.5 * float(i * i) / 18.0);
+         sum += texture(sTexture, clamp(uv, vec2(0.0), vec2(1.0))).rgb * w;
+         wsum += w;
+diff --git a/app/src/main/assets/shaders/preview/main_fs.glsl b/app/src/main/assets/shaders/preview/main_fs.glsl
+index 47ed43a..fc4ee49 100644
+--- a/app/src/main/assets/shaders/preview/main_fs.glsl
++++ b/app/src/main/assets/shaders/preview/main_fs.glsl
+@@ -4,6 +4,8 @@ uniform samplerExternalOES sTexture;
+ uniform vec2 resolution;
+ uniform bool enablePeak;
+ uniform bool mirror;
++// Centred digital zoom (1 = full frame).
++uniform float uZoom;
+ // Rounded viewfinder corners (px, 0 = square). Fragments outside the rounded
+ // rect are dropped so the blurred backdrop beneath the preview shows through.
+ uniform float uCornerRadius;
+@@ -25,6 +27,7 @@ void main() {
+     vec2 uv = texCoord.xy;
+     if(mirror)
+         uv.y = 1.0 - uv.y;
++    uv = (uv - 0.5) / max(uZoom, 1.0) + 0.5;
+     vec4 color = texture(sTexture, uv);
+     vec2 size = resolution;
+     // focus peaking
+diff --git a/app/src/main/assets/specific/samsung/r0q_specificsettings.txt b/app/src/main/assets/specific/samsung/r0q_specificsettings.txt
+new file mode 100644
+index 0000000..fa5a0db
+--- /dev/null
++++ b/app/src/main/assets/specific/samsung/r0q_specificsettings.txt
+@@ -0,0 +1 @@
++cameraIDS = {0-5,0-2,0-6,1}
+diff --git a/app/src/main/java/com/particlesdevs/photoncamera/capture/CaptureController.java b/app/src/main/java/com/particlesdevs/photoncamera/capture/CaptureController.java
+index 3d2c448..d673444 100644
+--- a/app/src/main/java/com/particlesdevs/photoncamera/capture/CaptureController.java
++++ b/app/src/main/java/com/particlesdevs/photoncamera/capture/CaptureController.java
+@@ -1459,6 +1459,19 @@ public class CaptureController implements MediaRecorder.OnInfoListener {
+                 applyZoomLogical(builder, zoomController.getZoomRatio());
+                 return;
+             }
++            if (isPreviewZoomRendered()) {
++                // Streams bound to a physical member follow the LOGICAL camera's
++                // zoom scale (Samsung: a tele stream ignores ratios below ~3x and
++                // an ultra-wide one is already cropped at 1x), so a per-lens ratio
++                // never matches the RAW crop. Keep the member at its full field of
++                // view and let the viewfinder renderer apply the capture crop.
++                float digital = zoomController.getDigitalZoom();
++                float lensNative = zoomController.getZoomRatio() / Math.max(1f, digital);
++                builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, fullFovLogicalRatio(lensNative));
++                setRenderedPreviewZoom(digital);
++                return;
++            }
++            setRenderedPreviewZoom(0f);
+             // SCALER_CROP_REGION is used for all API levels because it supports a
+             // pinch focal point (CONTROL_ZOOM_RATIO always zooms centred) AND its
+             // width/height are scaled by the same factor, so it preserves the
+@@ -1476,6 +1489,49 @@ public class CaptureController implements MediaRecorder.OnInfoListener {
+         }
+     }
+ 
++    /**
++     * Digital zoom currently applied by the viewfinder renderer instead of the
++     * HAL, or 0 when the HAL performs the preview zoom.
++     */
++    private static volatile float sRenderedPreviewZoom = 0f;
++
++    public static float getRenderedPreviewZoom() {
++        return sRenderedPreviewZoom;
++    }
++
++    /** Centred crop of {@code full} matching the renderer zoom (same math as the RAW crop). */
++    public static Rect renderedPreviewCrop(Rect full) {
++        float zoom = sRenderedPreviewZoom;
++        if (full == null || zoom <= 1.0001f) return full;
++        int[] v = ZoomController.computeCropValues(full.width(), full.height(), zoom, 0.5f, 0.5f);
++        return new Rect(full.left + v[0], full.top + v[1],
++                full.left + v[0] + v[2], full.top + v[1] + v[3]);
++    }
++
++    private void setRenderedPreviewZoom(float zoom) {
++        sRenderedPreviewZoom = zoom;
++        if (mTextureView != null) mTextureView.setPreviewZoom(Math.max(1f, zoom));
++    }
++
++    /** Photo preview bound to a physical member of a logical camera ("0-6"). */
++    private boolean isPreviewZoomRendered() {
++        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
++                && !isVideoMode() && !Objects.equals(physicalID, logicalID);
++    }
++
++    /** Logical ratio at which a member with the given native zoom is not cropped. */
++    private float fullFovLogicalRatio(float lensNative) {
++        if (lensNative >= 0.99f) return 1f;
++        try {
++            android.util.Range<Float> range = mCameraManager.getCameraCharacteristics(logicalID)
++                    .get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
++            if (range != null) return Math.min(1f, range.getLower());
++        } catch (Exception e) {
++            Log.d(TAG, "fullFovLogicalRatio: " + e);
++        }
++        return 1f;
++    }
++
+     /**
+      * Logical-mode zoom apply with an explicit ratio (used by the smooth-zoom
+      * animator for intermediate values). Identity crop; the ratio carries the
+diff --git a/app/src/main/java/com/particlesdevs/photoncamera/control/SpotWhiteBalanceHelper.java b/app/src/main/java/com/particlesdevs/photoncamera/control/SpotWhiteBalanceHelper.java
+index 938e9be..2879d3e 100644
+--- a/app/src/main/java/com/particlesdevs/photoncamera/control/SpotWhiteBalanceHelper.java
++++ b/app/src/main/java/com/particlesdevs/photoncamera/control/SpotWhiteBalanceHelper.java
+@@ -164,6 +164,12 @@ public class SpotWhiteBalanceHelper {
+         Rect cropRegion = (captureResult != null) ? captureResult.get(CaptureResult.SCALER_CROP_REGION) : null;
+         Rect activeArray = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+ 
++        if (com.particlesdevs.photoncamera.capture.CaptureController.getRenderedPreviewZoom() > 0f
++                && activeArray != null) {
++            // The renderer crops the viewfinder; the HAL crop is in logical coordinates.
++            cropRegion = com.particlesdevs.photoncamera.capture.CaptureController.renderedPreviewCrop(activeArray);
++        }
++
+         int activeLeft = 0;
+         int activeTop = 0;
+         int activeWidth = rawW;
+diff --git a/app/src/main/java/com/particlesdevs/photoncamera/control/TouchFocus.java b/app/src/main/java/com/particlesdevs/photoncamera/control/TouchFocus.java
+index 40fa2cd..2e2fd03 100644
+--- a/app/src/main/java/com/particlesdevs/photoncamera/control/TouchFocus.java
++++ b/app/src/main/java/com/particlesdevs/photoncamera/control/TouchFocus.java
+@@ -433,7 +433,7 @@ public class TouchFocus {
+             Size pixelArray = characteristics.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE);
+             if (pixelArray != null) crop = new Rect(0, 0, pixelArray.getWidth(), pixelArray.getHeight());
+         }
+-        return crop;
++        return CaptureController.renderedPreviewCrop(crop);
+     }
+ 
+     /**
+diff --git a/app/src/main/java/com/particlesdevs/photoncamera/processing/parameters/IsoExpoSelector.java b/app/src/main/java/com/particlesdevs/photoncamera/processing/parameters/IsoExpoSelector.java
+index 156aad7..d782fb9 100644
+--- a/app/src/main/java/com/particlesdevs/photoncamera/processing/parameters/IsoExpoSelector.java
++++ b/app/src/main/java/com/particlesdevs/photoncamera/processing/parameters/IsoExpoSelector.java
+@@ -315,7 +315,10 @@ public class IsoExpoSelector {
+         // Digital zoom factor
+         float zoom = 1.0f;
+         CaptureResult result = CaptureController.mPreviewCaptureResult;
+-        if (result != null) {
++        float renderedZoom = CaptureController.getRenderedPreviewZoom();
++        if (renderedZoom > 0f) {
++            zoom = renderedZoom;
++        } else if (result != null) {
+             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                 Float zoomRatio = result.get(CaptureResult.CONTROL_ZOOM_RATIO);
+                 if (zoomRatio != null) zoom = zoomRatio;
+diff --git a/app/src/main/java/com/particlesdevs/photoncamera/ui/camera/CameraFragment.java b/app/src/main/java/com/particlesdevs/photoncamera/ui/camera/CameraFragment.java
+index d395212..8ad9e7c 100644
+--- a/app/src/main/java/com/particlesdevs/photoncamera/ui/camera/CameraFragment.java
++++ b/app/src/main/java/com/particlesdevs/photoncamera/ui/camera/CameraFragment.java
+@@ -1184,7 +1184,10 @@ public class CameraFragment extends Fragment {
+             SizeF sensorSize = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+             float fl = (focalLengths != null && focalLengths.length > 0) ? focalLengths[0] : 4.75f;
+             float zoom = 1.0f;
+-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
++            float renderedZoom = CaptureController.getRenderedPreviewZoom();
++            if (renderedZoom > 0f) {
++                zoom = renderedZoom;
++            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                 Float zr = result.get(CaptureResult.CONTROL_ZOOM_RATIO);
+                 if (zr != null) zoom = zr;
+             } else {
+diff --git a/app/src/main/java/com/particlesdevs/photoncamera/ui/camera/views/viewfinder/GLPreview.java b/app/src/main/java/com/particlesdevs/photoncamera/ui/camera/views/viewfinder/GLPreview.java
+index f8f5f22..304f3f1 100644
+--- a/app/src/main/java/com/particlesdevs/photoncamera/ui/camera/views/viewfinder/GLPreview.java
++++ b/app/src/main/java/com/particlesdevs/photoncamera/ui/camera/views/viewfinder/GLPreview.java
+@@ -174,6 +174,13 @@ public class GLPreview extends GLSurfaceView {
+         mRenderer.setOrientation(or);
+     }
+ 
++    /** Centred digital zoom applied by the renderer (1 = none). */
++    public void setPreviewZoom(float zoom) {
++        if (mRenderer == null) return;
++        mRenderer.setPreviewZoom(zoom);
++        requestRender();
++    }
++
+     public void setMirror(boolean mirror) {
+         mRenderer.setMirror(mirror);
+         requestRender();
+diff --git a/app/src/main/java/com/particlesdevs/photoncamera/ui/camera/views/viewfinder/MainRenderer.java b/app/src/main/java/com/particlesdevs/photoncamera/ui/camera/views/viewfinder/MainRenderer.java
+index 140458c..c442e0c 100644
+--- a/app/src/main/java/com/particlesdevs/photoncamera/ui/camera/views/viewfinder/MainRenderer.java
++++ b/app/src/main/java/com/particlesdevs/photoncamera/ui/camera/views/viewfinder/MainRenderer.java
+@@ -39,6 +39,10 @@ public class MainRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFr
+     private boolean mGLInit = false;
+     private boolean mUpdateST = false;
+     private volatile boolean mMirrorPreview;
++    /** Centred digital zoom applied while sampling the camera texture (>= 1). */
++    private volatile float mPreviewZoom = 1f;
++    private int uZoom;
++    private int uOesZoom;
+ 
+     /**
+      * Live frosted-glass region (quick settings bar, lens/zoom pills, manual
+@@ -337,6 +341,7 @@ public class MainRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFr
+         GLES20.glUniformMatrix4fv(uTexRotateMatrix, 1, false, mTexRotateMatrix, 0);
+         GLES20.glUniform1i(enablePeak, getPeakEnabled());
+         GLES20.glUniform1i(mirror, mMirrorPreview ? 1 : 0);
++        GLES20.glUniform1f(uZoom, mPreviewZoom);
+         GLES20.glUniform2f(resolution, sharpWidth, sharpHeight);
+         GLES20.glUniform1f(uCornerRadius, mRoundCorners ? mRoundCornerRadiusPx : 0f);
+         GLES20.glUniform2f(uSharpOrigin, sharpLeft, sharpBottom);
+@@ -418,6 +423,7 @@ public class MainRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFr
+         GLES20.glUniform1f(uOesCos, mTexRotateMatrix[0]);
+         GLES20.glUniform1f(uOesSin, mTexRotateMatrix[1]);
+         GLES20.glUniform1i(uOesMirror, mMirrorPreview ? 1 : 0);
++        GLES20.glUniform1f(uOesZoom, mPreviewZoom);
+         bindQuadAttributes(mBlurOesProgram);
+         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, hTex[0]);
+@@ -565,6 +571,7 @@ public class MainRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFr
+                 vTexCoord = GLES20.glGetAttribLocation(mSharpProgram, "vTexCoord");
+                 enablePeak = GLES20.glGetUniformLocation(mSharpProgram, "enablePeak");
+                 mirror = GLES20.glGetUniformLocation(mSharpProgram, "mirror");
++                uZoom = GLES20.glGetUniformLocation(mSharpProgram, "uZoom");
+                 resolution = GLES20.glGetUniformLocation(mSharpProgram, "resolution");
+                 uCornerRadius = GLES20.glGetUniformLocation(mSharpProgram, "uCornerRadius");
+                 uSharpOrigin = GLES20.glGetUniformLocation(mSharpProgram, "uSharpOrigin");
+@@ -590,6 +597,7 @@ public class MainRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFr
+                     uOesSharpSize = GLES20.glGetUniformLocation(mBlurOesProgram, "uSharpSize");
+                     uOesCos = GLES20.glGetUniformLocation(mBlurOesProgram, "uCos");
+                     uOesSin = GLES20.glGetUniformLocation(mBlurOesProgram, "uSin");
++                    uOesZoom = GLES20.glGetUniformLocation(mBlurOesProgram, "uZoom");
+                     uOesMirror = GLES20.glGetUniformLocation(mBlurOesProgram, "mirror");
+                 }
+             }
+@@ -837,6 +845,10 @@ public class MainRenderer implements GLSurfaceView.Renderer, SurfaceTexture.OnFr
+         return program;
+     }
+ 
++    public void setPreviewZoom(float zoom) {
++        mPreviewZoom = Math.max(1f, zoom);
++    }
++
+     public void setMirror(boolean mirrorPreview) {
+         mMirrorPreview = mirrorPreview;
+     }

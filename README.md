@@ -12,6 +12,7 @@ Configuración de [PhotonCamera](https://github.com/eszdman/PhotonCamera) ajusta
 - **Cámara frontal, apertura:** en mi teléfono no abría; con `DeviceSpecific.txt` funciona.
 - **Cámara frontal, tono morado:** las selfies con poca luz salían con un velo morado. El negro real de ese sensor sube con el ISO y la app usaba un valor fijo (64). Negro 65 y un límite de ISO de 800 lo reducen mucho.
 - **Teleobjetivo:** reduce el tono morado con poca luz.
+- **Zoom en el visor:** con el teleobjetivo, el visor no se acercaba aunque la foto sí. Este arreglo modifica el código de la app y hay que compilarla: ver [`zoom-fix/`](zoom-fix/).
 
 Error promedio de tono con una carta de 24 colores en un monitor: de 7,7° a 4,2° en 1x, y de 7,4° a 4,2° en 0.6x.
 
@@ -52,7 +53,7 @@ Mantén el dedo en la pantalla sobre algo blanco: la app lo toma como referencia
 - No hay pruebas al aire libre.
 - Si abres la app directo en la frontal, el visor puede salir girado: cambia de cámara dos veces.
 
-`color/` tiene la tabla de color y el script de Node.js que la genera.
+`color/` tiene la tabla de color y el script de Node.js que la genera. Los parches de `zoom-fix/` usan la licencia GPL-3.0 de PhotonCamera; el resto, MIT.
 
 ---
 
@@ -66,6 +67,7 @@ Mantén el dedo en la pantalla sobre algo blanco: la app lo toma como referencia
 - **Front camera, opening:** it did not open on my phone; `DeviceSpecific.txt` makes it work.
 - **Front camera, purple cast:** low-light selfies had a purple haze. That sensor's real black level rises with ISO, while the app used a fixed value (64). Black level 65 and an ISO limit of 800 greatly reduce it.
 - **Telephoto:** reduces the purple cast in low light.
+- **Viewfinder zoom:** the telephoto viewfinder did not zoom in, although the photo did. This fix changes the app's code, so you need to build it: see [`zoom-fix/`](zoom-fix/).
 
 Average hue error with a 24-patch chart shown on a monitor: 7.7° to 4.2° at 1x, and 7.4° to 4.2° at 0.6x.
 
